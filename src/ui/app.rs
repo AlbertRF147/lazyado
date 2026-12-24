@@ -62,7 +62,7 @@ pub struct NavCtx {
 }
 
 pub enum Modal {
-    Help,
+    Help { scroll: u16 },
     Info { scroll: u16 },
     Matches { query: String, hits: Vec<ContentHit>, sel: usize },
     Input { title: String, kind: InputKind, area: TextArea },
@@ -488,7 +488,7 @@ impl App {
                 self.load_stage();
             }
             KeyCode::Char('R') => self.load_stage(),
-            KeyCode::Char('?') => self.modal = Some(Modal::Help),
+            KeyCode::Char('?') => self.modal = Some(Modal::Help { scroll: 0 }),
             KeyCode::Char('o') if stage == Stage::Pr => {
                 if let Some(pr) = self.selected_pr()
                     && !pr.web_url.is_empty()
@@ -629,7 +629,7 @@ impl App {
                 r.step_file(c == 'J');
                 r.ensure_diff(&sp);
             }
-            KeyCode::Char('?') => self.modal = Some(Modal::Help),
+            KeyCode::Char('?') => self.modal = Some(Modal::Help { scroll: 0 }),
             KeyCode::Char('i') => self.modal = Some(Modal::Info { scroll: 0 }),
             KeyCode::Char('S') => self.modal = Some(Modal::Input {
                 title: "Search all PR content (files, description and threads)".into(),
@@ -807,7 +807,20 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         let Some(modal) = self.modal.take() else { return };
         self.modal = match modal {
-            Modal::Help => (!matches!(key.code, KeyCode::Esc | KeyCode::Char('q' | '?'))).then_some(Modal::Help),
+            Modal::Help { mut scroll } => match key.code {
+                KeyCode::Esc | KeyCode::Char('q' | '?') => None,
+                KeyCode::Char('j') | KeyCode::Down => {
+                    scroll = scroll.saturating_add(1);
+                    Some(Modal::Help { scroll })
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    scroll = scroll.saturating_sub(1);
+                    Some(Modal::Help { scroll })
+                }
+                KeyCode::PageDown => Some(Modal::Help { scroll: scroll.saturating_add(10) }),
+                KeyCode::PageUp => Some(Modal::Help { scroll: scroll.saturating_sub(10) }),
+                _ => Some(Modal::Help { scroll }),
+            },
             Modal::Matches { query, hits, mut sel } => match key.code {
                 KeyCode::Esc | KeyCode::Char('q') => None,
                 KeyCode::Char('j' | 'n') | KeyCode::Down => {

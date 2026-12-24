@@ -79,6 +79,54 @@ fn lists_and_opens_a_pull_request() {
 }
 
 #[test]
+fn help_matches_the_current_context_and_scrolls_on_small_terminals() {
+    let mut a = app(None);
+    wait(&mut a, |a| a.select.prs.ready().is_some());
+    press(&mut a, "?");
+    assert!(matches!(a.modal, Some(Modal::Help { scroll: 0 })));
+    let selection_help = screen(&mut a, 100, 20);
+    assert!(selection_help.contains("Pull requests"), "{selection_help}");
+    assert!(selection_help.contains("a / r"), "{selection_help}");
+    let narrow_help = screen(&mut a, 38, 20);
+    assert!(narrow_help.contains("move through the list"), "{narrow_help}");
+    for w in 1..8 {
+        for h in 1..8 {
+            screen(&mut a, w, h);
+        }
+    }
+    press(&mut a, "j");
+    assert!(matches!(a.modal, Some(Modal::Help { scroll: 1 })));
+    a.on_key(code(KeyCode::PageDown));
+    assert!(matches!(a.modal, Some(Modal::Help { scroll: 11 })));
+    a.on_key(code(KeyCode::Esc));
+    assert!(a.modal.is_none());
+
+    let mut a = app(Some(1201));
+    wait(&mut a, loaded);
+    press(&mut a, "1");
+    press(&mut a, "?");
+    let files_help = screen(&mut a, 100, 32);
+    assert!(files_help.contains("Files"), "{files_help}");
+    assert!(files_help.find("fold a folder").unwrap() < files_help.find("Review navigation").unwrap(), "{files_help}");
+    assert!(!files_help.contains("Code view"), "{files_help}");
+    for _ in 0..100 {
+        a.on_key(code(KeyCode::PageDown));
+        screen(&mut a, 100, 20);
+    }
+    let end = screen(&mut a, 100, 20);
+    assert!(end.contains("refresh / open in browser / quit"), "{end}");
+    a.on_key(code(KeyCode::PageUp));
+    assert!(screen(&mut a, 100, 20).contains("Review actions"));
+    a.on_key(code(KeyCode::Esc));
+    press(&mut a, "0?");
+    let diff_help = screen(&mut a, 100, 32);
+    assert!(diff_help.contains("Diff"), "{diff_help}");
+    assert!(diff_help.contains("side-by-side"), "{diff_help}");
+    a.on_key(code(KeyCode::Esc));
+    assert!(matches!(a.screen, Screen::Review(_)));
+}
+
+#[test]
 fn diff_modes_keep_the_cursor_and_fall_back_when_narrow() {
     let mut a = app(Some(1201));
     wait(&mut a, loaded);

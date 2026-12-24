@@ -63,7 +63,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     };
     f.render_widget(Paragraph::new(line), foot);
     if let Some(m) = modal {
-        draw_modal(f, m, screen);
+        draw_modal(f, m, screen, select);
     }
 }
 
@@ -649,34 +649,149 @@ fn centered(area: Rect, w: u16, h: u16) -> Rect {
     Rect::new(area.x + (area.width - w) / 2, area.y + (area.height - h) / 2, w, h)
 }
 
-const HELP: &[&str] = &[
-    "Panels",
-    "  h/l ←/→ Tab  previous/next side panel     j/k gg/G ^d/^u  move",
-    "  1 2 3        Files / Commits / Threads    0  diff    4  comments",
-    "  Enter        open                          Esc  back",
-    "Files",
-    "  Enter fold folder or show diff    `  tree/flat    f  open whole file",
-    "Diff",
-    "  [ ]  prev/next change     s  unified/split     H/L  old/new side",
-    "  Enter/f  open the file at this line (Enter reads the thread if there is one)",
-    "Code",
-    "  w/b  move between symbols      gd  definition      gr  references",
-    "  ^o/^n  history back/forward    [ ]  prev/next change",
-    "  D    show/hide removed lines   Esc  back, then close    f  close",
-    "  + added  ~ modified  - removed  ● has comments",
-    "Search",
-    "  /  search diff or file   n/N  next/prev   S  PR content   F  whole repository",
-    "Files and full screen",
-    "  /  filter files by name, path or .ext (Esc clears)",
-    "  z  full screen for the file under review      J/K  next/prev file",
-    "Comments and review",
-    "  t  inline comments on/off   c  comment on line   C  comment on PR",
-    "  r  reply    x  resolve/reactivate    v  vote",
-    "  i  PR details   R  refresh   o  browser   e  Neovim/$EDITOR   q  quit",
-    "In a comment: Enter = newline, Ctrl-S (or Alt-Enter) = send, Esc = cancel.",
-];
+fn help_section(lines: &mut Vec<Line<'static>>, title: &str, entries: &[(&'static str, &'static str)]) {
+    lines.push(Line::from(title.to_string()).style(Style::new().fg(Color::Green).bold()));
+    for (key, description) in entries {
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {key:<24}"), Style::new().fg(Color::Yellow).bold()),
+            Span::raw(*description),
+        ]));
+    }
+    lines.push(Line::default());
+}
 
-fn draw_modal(f: &mut Frame, m: &Modal, screen: &Screen) {
+fn help_lines(screen: &Screen, select: &Select, width: u16) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
+    match screen {
+        Screen::Select => {
+            let stage_name = match select.stage {
+                Stage::Org => "Organizations",
+                Stage::Project => "Projects",
+                Stage::Repo => "Repositories",
+                Stage::Pr => "Pull requests",
+            };
+            help_section(&mut lines, stage_name, &[
+                ("j/k, ↑/↓", "move through the list"),
+                ("gg, G / Home, End", "jump to the first / last item"),
+                ("Ctrl-D/U, PgDn/PgUp", "move half / full page down or up"),
+                ("Enter", "choose the highlighted item"),
+                ("/", "filter by name or title"),
+                ("c", "clear filters"),
+                ("R", "refresh the list"),
+                ("Esc", match select.stage {
+                    Stage::Org => "no action at the organization level",
+                    Stage::Project => "go back to organizations",
+                    Stage::Repo => "go back to projects",
+                    Stage::Pr => "go back to repositories",
+                }),
+                ("q", "quit"),
+            ]);
+            if select.stage == Stage::Pr {
+                help_section(&mut lines, "Pull request filters and actions", &[
+                    ("a / r", "filter by author / reviewer"),
+                    ("s", "cycle status: active, completed, abandoned, all"),
+                    ("o", "open the selected pull request in a browser"),
+                ]);
+            }
+        }
+        Screen::Review(r) => {
+            let panel_navigation = match r.focus {
+                Panel::Diff => ("h / ← / BackTab", "return to side panel; Tab opens comments when present"),
+                Panel::Comments => ("Esc / h / ← / BackTab", "return to source; Tab returns to last side panel"),
+                _ => ("h/l, Tab/BackTab", "previous / next side panel"),
+            };
+            let thread_navigation = match r.focus {
+                Panel::Diff => "previous / next change",
+                Panel::Comments => "previous / next thread",
+                _ => "previous / next side panel",
+            };
+            help_section(&mut lines, "Review navigation", &[
+                ("j/k, ↑/↓, PgDn/PgUp", "move or scroll in the focused panel"),
+                ("gg, G / Home, End", "jump to the first / last item"),
+                ("Ctrl-D/U", "move half a page down / up"),
+                ("0-4", "focus Diff / Files / Commits / Threads / Comments"),
+                panel_navigation,
+                ("[ / ]", thread_navigation),
+                ("Esc", "back, close full screen, or return to selection"),
+            ]);
+            help_section(&mut lines, "Review actions", &[
+                ("t", "show or hide inline comments"),
+                ("C", "comment on the pull request"),
+                ("S / F", "search PR content / the whole repository"),
+                ("i", "show PR details and checks"),
+                ("v", "vote on the pull request"),
+                ("e", "open the selected file in an editor (with confirmation)"),
+                ("R / o / q", "refresh / open in browser / quit"),
+            ]);
+            let context_start = lines.len();
+            match r.focus {
+                Panel::Files => help_section(&mut lines, "Files", &[
+                    ("Enter", "fold a folder or show the selected file's diff"),
+                    ("/", "filter files by name, path, or extension; Esc clears"),
+                    ("`", "toggle tree / flat file list"),
+                    ("f", "open the selected file"),
+                    ("z", "toggle full-screen file view"),
+                ]),
+                Panel::Commits => help_section(&mut lines, "Commits", &[
+                    ("Enter", "select a commit scope (select the first row for the whole PR)"),
+                ]),
+                Panel::Threads => help_section(&mut lines, "Threads", &[
+                    ("Enter", "read the selected thread and jump to its location"),
+                    ("r / x", "reply / resolve or reactivate"),
+                ]),
+                Panel::Comments => help_section(&mut lines, "Comments", &[
+                    ("j/k, ↑/↓", "scroll comments"),
+                    ("[ / ]", "previous / next thread"),
+                    ("Enter", "open the selected thread"),
+                    ("r / x", "reply / resolve or reactivate"),
+                    ("Esc / Tab", "return to source / last side panel"),
+                ]),
+                Panel::Diff if r.code.is_some() => help_section(&mut lines, "Code view", &[
+                    ("j/k, ↑/↓", "move through the file"),
+                    ("w / b", "move to the next / previous symbol"),
+                    ("gd / gr", "find definition / references"),
+                    ("Ctrl-O/N", "go back / forward in code history"),
+                    ("[ / ]", "previous / next change; D toggles removed lines"),
+                    ("/, n/N", "search this file; next / previous match"),
+                    ("Enter / r / x", "read thread / reply / resolve on this line"),
+                    ("c / e", "comment on line / open in editor"),
+                    ("f / Esc", "close code / go back, then close"),
+                ]),
+                Panel::Diff => help_section(&mut lines, "Diff", &[
+                    ("j/k, ↑/↓", "move through the diff"),
+                    ("[ / ]", "previous / next change"),
+                    ("s", "toggle unified / side-by-side diff"),
+                    ("H / L", "prefer old / new side"),
+                    ("Enter / f", "read a thread here or open the file at this line"),
+                    ("c", "comment on the line"),
+                    ("/, n/N", "search diff; next / previous match"),
+                    ("gd / gr", "find definition / references"),
+                    ("J / K", "next / previous file; z toggles full screen"),
+                ]),
+            }
+            let context_len = lines.len() - context_start;
+            lines.rotate_right(context_len);
+        }
+    }
+    while lines.last().is_some_and(|line| line.spans.is_empty()) {
+        lines.pop();
+    }
+    if width < 50 {
+        lines = lines.into_iter().flat_map(|line| {
+            if line.spans.len() == 2 {
+                vec![
+                    Line::from(Span::styled(line.spans[0].content.trim_end().to_owned(), line.spans[0].style)),
+                    Line::from(vec![Span::raw("    "), line.spans[1].clone()]),
+                ]
+            } else {
+                vec![line]
+            }
+        }).collect();
+    }
+    lines
+}
+
+fn draw_modal(f: &mut Frame, m: &mut Modal, screen: &Screen, select: &Select) {
     let area = f.area();
     let popup = |f: &mut Frame, w: u16, h: u16, title: &str| {
         let a = centered(area, w, h);
@@ -687,9 +802,17 @@ fn draw_modal(f: &mut Frame, m: &Modal, screen: &Screen) {
         inner
     };
     match m {
-        Modal::Help => {
-            let inner = popup(f, 80, HELP.len() as u16 + 2, "Help");
-            f.render_widget(Paragraph::new(HELP.iter().map(|l| Line::from(*l)).collect::<Vec<_>>()), inner);
+        Modal::Help { scroll } => {
+            let width = area.width.saturating_sub(2).min(84);
+            let height = area.height.saturating_sub(2).min(32);
+            let inner = popup(f, width, height, "Help · j/k or PgUp/PgDn scroll · Esc/q/? close");
+            let lines = help_lines(screen, select, inner.width);
+            *scroll = (*scroll).min(lines.len().saturating_sub(1).min(u16::MAX as usize) as u16);
+            f.render_widget(
+                Paragraph::new(lines.into_iter().skip(*scroll as usize).collect::<Vec<_>>())
+                    .wrap(Wrap { trim: false }),
+                inner,
+            );
         }
         Modal::Matches { query, hits, sel } => {
             let inner = popup(f, area.width.saturating_sub(4), area.height.saturating_sub(2),
@@ -753,7 +876,7 @@ fn draw_modal(f: &mut Frame, m: &Modal, screen: &Screen) {
             let Screen::Review(r) = screen else { return };
             let Some(id) = ids.get(*idx) else { return };
             let Some(t) = r.threads.ready().and_then(|v| v.iter().find(|t| t.id == *id)) else { return };
-            let title = format!("Thread #{} ({}/{})", t.id, idx + 1, ids.len());
+            let title = format!("Thread #{} ({}/{})", t.id, *idx + 1, ids.len());
             let inner = popup(f, (area.width / 4 * 3).max(40), (area.height / 4 * 3).max(8), &title);
             let [body, hint] = Layout::vertical([Constraint::Min(1), Constraint::Length(1)]).areas(inner);
             let loc = t.anchor.as_ref().map_or("general comment".to_string(), |a| format!("{}:{} ({:?})", a.path, a.line, a.side));
